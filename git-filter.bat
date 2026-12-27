@@ -7,3 +7,4 @@ if not exist ".git\hooks" (
 )
 copy /Y "pre-commit.sh" ".git\hooks\pre-commit" > nul
 echo [완료] 보안 검사(pre-commit)가 정상적으로 설치되었습니다.
+chcp 949 > nul
