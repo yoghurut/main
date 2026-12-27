@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <title>Snow Castle — 마법의 디즈니 성</title>
+  <style>
+    body { margin: 0; overflow: hidden; background-color: #050514; }
+    canvas { display: block; }
+    #hint {
+      position: fixed; bottom: 12px; width: 100%; text-align: center;
+      color: rgba(180, 210, 255, 0.55); font-family: sans-serif;
+      font-size: 12px; pointer-events: none;
+    }
+  </style>
+  <!-- 파티클 오브와 동일한 CDN 조합 (r128 + OrbitControls) -->
+  <script src="three.min.js"></script>
+  <script src="OrbitControls.js"></script>
+</head>
+<body>
+<div id="hint">드래그: 회전 · 휠: 확대/축소 · 클릭: 눈보라 몰아치기</div>
+
+<script>
+  // ============ 1. 씬 / 카메라 / 렌더러 ============
+  const scene = new THREE.Scene();
+  scene.fog = new THREE.Fog(0x0a0a26, 30, 120);
+
+  const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 400);
+  camera.position.set(0, 7, 17);
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  document.body.appendChild(renderer.domElement);
+
+  const controls = new THREE.OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.06;
+  controls.target.set(0, 4.5, 0);
+  controls.minDistance = 8;
+  controls.maxDistance = 40;
+  controls.maxPolarAngle = 1.55;
+
+  // ============ 2. 공통 글로우 스프라이트 텍스처 ============
+  function createGlowTexture() {
+    const size = 64;
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = size;
+    const ctx = cv.getContext('2d');
+    const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+    g.addColorStop(0.0, 'rgba(255,255,255,1)');
+    g.addColorStop(0.35, 'rgba(255,255,255,0.55)');
+    g.addColorStop(1.0, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, size, size);
+    return new THREE.CanvasTexture(cv);
+  }
+  const glowTex = createGlowTexture();
+
+  // 성 파티클 전용 재질 (가산 블렌딩)
+  const castleMat = new THREE.PointsMaterial({
+    size: 0.09, map: glowTex, vertexColors: true,
+    transparent: true, blending: THREE.AdditiveBlending, depthWrite: false
+  });
+  // 배경 산 재질 (일반 블렌딩 — 어두운 실루엣)
+  const solidMat = new THREE.PointsMaterial({
+    size: 0.5, vertexColors: true, transparent: true, opacity: 0.9, depthWrite: false
+  });
+
+  const cPos = [], cCol = [];
+  function addPoint(x, y, z, r, g, b) {
+    cPos.push(x, y, z); cCol.push(r, g, b);
+  }
+  // 벽면 원통 파티클 (lerp)
+  function addCylinderWall(cx, cz, r0, r1, y0, y1, count, r, g, b) {
+    for (let i = 0; i < count; i++) {
+      const t = Math.random();
+      const a = Math.random() * Math.PI * 2;
+      const rad = r0 + (r1 - r0) * t;
+      const y = y0 + (y1 - y0) * t;
+      addPoint(cx + Math.cos(a) * rad, y, cz + Math.sin(a) * rad, r, g, b);
+    }
+  }
+  // 원뿔 지붕
+  function addConeRoof(cx, cz, r, yBase, h, count, rCol, gCol, bCol) {
+    for (let i = 0; i < count; i++) {
+      const t = Math.random();
+      const a = Math.random() * Math.PI * 2;
+      const rad = r * (1 - t);
+      addPoint(cx + Math.cos(a) * rad, yBase + t * h, cz + Math.sin(a) * rad, rCol, gCol, bCol);
+    }
+  }
+  // 성벽 (직접 선분 사이 파티클)
+  function addWallSegment(x1, z1, x2, z2, yBase, height, count, r, g, b) {
+    for (let i = 0; i < count; i++) {
+      const t = Math.random();
+      const x = x1 + (x2 - x1) * t;
+      const z = z1 + (z2 - z1) * t;
+      const y = yBase + Math.random() * height;
+      addPoint(x, y, z, r, g, b);
+    }
+  }
+  // ---------- 성 색상 팔레트 ----------
+  const WALL = [0.62, 0.72, 1.0];      // 얼룩말 파스텔 블루
+  const WALL_DARK = [0.45, 0.52, 0.9];
+  const ROOF = [0.55, 0.35, 1.0];      // 보라빛 지붕
+  const ROOF2 = [0.3, 0.45, 1.0];      // 남색 지붕
+  const GOLD = [1.0, 0.85, 0.4];       // 금빛
+  const WINDOW = [1.0, 0.9, 0.55];     // 창문 노랑
+  const SNOWC = [1.0, 1.0, 1.0];       // 서릿발 흰색
+
+  // ---------- 3-1. 중앙 메인 타워 (다층 디즈니 스타일) ----------
+  const CX = 0, CZ = 0;
+  // 1층: 넓은 몸체
+  addCylinderWall(CX, CZ, 1.35, 1.25, 0, 2.2, 1400, ...WALL);
+  // 2층: 좁아지는 몸체
+  addCylinderWall(CX, CZ, 1.1, 0.9, 2.2, 4.2, 1100, ...WALL);
+  // 3층: 또 좁아지는 몸체
+  addCylinderWall(CX, CZ, 0.85, 0.7, 4.2, 5.6, 800, ...WALL_DARK);
+  // 첨탑 지붕 (길고 날카로운 원뿔)
+  addConeRoof(CX, CZ, 0.95, 5.6, 2.8, 900, ...ROOF);
+  // 지붕 꼭대기 금빛 장식 (핀니얼)
+  for (let i = 0; i < 60; i++) {
+    const y = 8.4 + Math.random() * 0.9;
+    addPoint(CX + (Math.random() - 0.5) * 0.06, y, CZ + (Math.random() - 0.5) * 0.06, ...GOLD);
+  }
+  // 첨탑 목 part — 서릿발 테두리
+  for (let i = 0; i < 120; i++) {
+    const a = Math.random() * Math.PI * 2;
+    addPoint(CX + Math.cos(a) * 0.95, 5.6 + Math.random() * 0.08, CZ + Math.sin(a) * 0.95, ...SNOWC);
+  }
+
+  // ---------- 3-2. 중앙 타워 중간 발코니 링 ----------
+  for (let ring = 0; ring < 2; ring++) {
+    const ry = ring === 0 ? 2.2 : 4.2;
+    const rr = ring === 0 ? 1.25 : 0.9;
+    for (let i = 0; i < 260; i++) {
+      const a = Math.random() * Math.PI * 2;
+      addPoint(CX + Math.cos(a) * rr, ry + Math.random() * 0.07, CZ + Math.sin(a) * rr, ...SNOWC);
+    }
+    // 발코니 링 위 작은 기둥들
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * Math.PI * 2;
+      const px = CX + Math.cos(a) * rr, pz = CZ + Math.sin(a) * rr;
+      for (let j = 0; j < 18; j++) {
+        addPoint(px + (Math.random() - 0.5) * 0.05, ry + Math.random() * 0.18, pz + (Math.random() - 0.5) * 0.05, ...WALL);
+      }
+    }
+  }
+
+  // ---------- 3-3. 모서리 타워 4개 (파랑/보라 지붕) ----------
+  const TOWERS = [
+    [1.9, 1.9, ROOF], [-1.9, 1.9, ROOF2], [1.9, -1.9, ROOF2], [-1.9, -1.9, ROOF]
+  ];
+  TOWERS.forEach(([tx, tz, roofCol]) => {
+    // 타워 몸체 (아래로 넓어지는 역원통 느낌)
+    addCylinderWall(tx, tz, 0.42, 0.32, 0, 3.4, 700, ...WALL);
+    // 지붕 원뿔
+    addConeRoof(tx, tz, 0.52, 3.4, 1.3, 350, ...roofCol);
+    // 금 꼭짓점
+    for (let i = 0; i < 25; i++) {
+      addPoint(tx + (Math.random() - 0.5) * 0.04, 4.7 + Math.random() * 0.4, tz + (Math.random() - 0.5) * 0.04, ...GOLD);
+    }
+    // 지붕 끝 서릿발
+    for (let i = 0; i < 50; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const rr = 0.52 * (0.95 + Math.random() * 0.05);
+      addPoint(tx + Math.cos(a) * rr, 3.4 + Math.random() * 0.06, tz + Math.sin(a) * rr, ...SNOWC);
+    }
+    // 타워 창문 (금빛 빛)
+    for (let w = 0; w < 6; w++) {
+      const a = Math.random() * Math.PI * 2;
+      const wy = 1.2 + Math.random() * 1.6;
+      addPoint(tx + Math.cos(a) * 0.4, wy, tz + Math.sin(a) * 0.4, ...WINDOW);
+      addPoint(tx + Math.cos(a) * 0.4, wy + 0.15, tz + Math.sin(a) * 0.4, ...WINDOW);
+    }
+  });
+  // ---------- 3-4. 성벽 (4변, 크렌네즈 톱니) ----------
+  const W = 1.9; // 성벽 반폭
+  const wallH = 1.5;
+  // 앞/뒤/좌/우 성벽
+  addWallSegment(-W, -W, W, -W, 0, wallH, 500, ...WALL_DARK);
+  addWallSegment(-W, W, W, W, 0, wallH, 500, ...WALL_DARK);
+  addWallSegment(-W, -W, -W, W, 0, wallH, 500, ...WALL_DARK);
+  addWallSegment(W, -W, W, W, 0, wallH, 500, ...WALL_DARK);
+  // 성벽 위 크렌네즈 (톱니)
+  function addCrenels(x1, z1, x2, z2) {
+    const len = Math.hypot(x2 - x1, z2 - z1);
+    const n = Math.floor(len / 0.28);
+    for (let i = 0; i <= n; i++) {
+      if (i % 2 === 0) continue;
+      const t = i / n;
+      const x = x1 + (x2 - x1) * t, z = z1 + (z2 - z1) * t;
+      for (let j = 0; j < 10; j++) {
+        addPoint(x + (Math.random() - 0.5) * 0.06, wallH + Math.random() * 0.18, z + (Math.random() - 0.5) * 0.06, ...WALL);
+      }
+    }
+    // 성벽 위 서릿발 한 줄
+    for (let i = 0; i < len * 40; i++) {
+      const t = Math.random();
+      addPoint(x1 + (x2 - x1) * t, wallH + 0.01, z1 + (z2 - z1) * t, ...SNOWC);
+    }
+  }
+  addCrenels(-W, -W, W, -W);
+  addCrenels(-W, W, W, W);
+  addCrenels(-W, -W, -W, W);
+  addCrenels(W, -W, W, W);
+
+  // ---------- 3-5. 정면 게이트하우스 (아치 문 + 측면 타워) ----------
+  const GZ = W; // 앞쪽 성벽 z
+  // 게이트하우스 몸체
+  addCylinderWall(0, GZ, 0.6, 0.55, 0, 2.4, 500, ...WALL);
+  // 게이트하우스 지붕
+  addConeRoof(0, GZ, 0.7, 2.4, 1.1, 250, ...ROOF);
+  for (let i = 0; i < 25; i++) {
+    addPoint((Math.random() - 0.5) * 0.05, 3.5 + Math.random() * 0.35, GZ + (Math.random() - 0.5) * 0.05, ...GOLD);
+  }
+  // 아치 문 (금빛으로 빛나는 문틀)
+  for (let i = 0; i < 200; i++) {
+    const a = Math.PI * (i / 200); // 반원 아치
+    const ar = 0.35;
+    addPoint(Math.cos(a) * ar, 0.7 + Math.sin(a) * ar, GZ + 0.62, ...GOLD);
+  }
+  // 문 기둥
+  for (let s = -1; s <= 1; s += 2) {
+    for (let j = 0; j < 40; j++) {
+      addPoint(s * 0.35 + (Math.random() - 0.5) * 0.05, Math.random() * 0.7, GZ + 0.62, ...GOLD);
+    }
+  }
+  // 게이트하우스 측면 작은 타워 2개
+  [-0.85, 0.85].forEach(gx => {
+    addCylinderWall(gx, GZ, 0.25, 0.2, 0, 2.8, 250, ...WALL_DARK);
+    addConeRoof(gx, GZ, 0.32, 2.8, 0.9, 150, ...ROOF2);
+    for (let i = 0; i < 15; i++) {
+      addPoint(gx + (Math.random() - 0.5) * 0.03, 3.7 + Math.random() * 0.3, GZ + (Math.random() - 0.5) * 0.03, ...GOLD);
+    }
+  });
+
+  // ---------- 3-6. 중앙 타워 창문들 (금빛 아치 창) ----------
+  for (let w = 0; w < 30; w++) {
+    const a = Math.random() * Math.PI * 2;
+    const wy = 0.8 + Math.random() * 4.4;
+    // 층 높이에 따라 반지름 조정
+    const rr = wy < 2.2 ? 1.3 : (wy < 4.2 ? 1.0 : 0.78);
+    const wx = CX + Math.cos(a) * rr, wz = CZ + Math.sin(a) * rr;
+    // 아치형 창 (위쪽 반원)
+    for (let k = 0; k < 6; k++) {
+      const aa = Math.PI * (k / 5);
+      addPoint(wx + Math.cos(aa) * 0.06, wy + 0.12 + Math.sin(aa) * 0.06, wz, ...WINDOW);
+    }
+    for (let k = 0; k < 5; k++) {
+      addPoint(wx + (Math.random() - 0.5) * 0.08, wy - k * 0.05, wz, ...WINDOW);
+    }
+  }
+  // 깃발 (첨탑 위에서 펄럭이는 금빛 점들)
+  for (let i = 0; i < 80; i++) {
+    const t = Math.random();
+    const fx = CX + t * 0.7 + Math.sin(t * 8) * 0.05;
+    const fy = 9.0 - t * 0.15;
+    addPoint(fx, fy + (Math.random() - 0.5) * 0.12, CZ, ...GOLD);
+  }
+
+  // ---------- 3-7. 얼음 바닥 원반 + 반짝임 ----------
+  for (let i = 0; i < 2500; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const rad = Math.sqrt(Math.random()) * 4.5;
+    const x = Math.cos(a) * rad, z = Math.sin(a) * rad;
+    const tw = 0.5 + Math.random() * 0.5;
+    addPoint(x, -0.02 + Math.random() * 0.04, z, 0.5 * tw, 0.6 * tw, 1.0 * tw);
+  }
+
+  // ---------- 성 메시 ----------
+  const castleGeo = new THREE.BufferGeometry();
+  castleGeo.setAttribute('position', new THREE.Float32BufferAttribute(cPos, 3));
+  castleGeo.setAttribute('color', new THREE.Float32BufferAttribute(cCol, 3));
+  const castle = new THREE.Points(castleGeo, castleMat);
+  scene.add(castle);
+
+  // ---------- 성 뒤 은은한 후광 스프라이트 ----------
+  const haloMat = new THREE.SpriteMaterial({
+    map: glowTex, color: 0x88aaff, transparent: true,
+    opacity: 0.28, blending: THREE.AdditiveBlending, depthWrite: false
+  });
+  const halo = new THREE.Sprite(haloMat);
+  halo.scale.set(14, 14, 1);
+  halo.position.set(0, 4.5, -2);
+  scene.add(halo);
+  // ============ 4. 배경 ============
+  // ---------- 4-1. 그라디언트 하늘 (정점 색 구) ----------
+  (function buildSky() {
+    const geo = new THREE.SphereGeometry(150, 32, 32);
+    const pos = geo.attributes.position;
+    const colors = [];
+    const top = new THREE.Color(0x020212);
+    const mid = new THREE.Color(0x0a0a30);
+    const bot = new THREE.Color(0x141448);
+    const c = new THREE.Color();
+    for (let i = 0; i < pos.count; i++) {
+      const y = pos.getY(i) / 150; // -1 ~ 1
+      if (y > 0) c.copy(mid).lerp(top, Math.min(1, y * 1.4));
+      else c.copy(mid).lerp(bot, Math.min(1, -y * 1.6));
+      colors.push(c.r, c.g, c.b);
+    }
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    const mat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false });
+    scene.add(new THREE.Mesh(geo, mat));
+  })();
+
+  // ---------- 4-2. 반짝이는 별 900개 ----------
+  const starGeo = new THREE.BufferGeometry();
+  const starPos = [], starBase = [], starPhase = [];
+  for (let i = 0; i < 900; i++) {
+    // 구 위쪽 반영역에 분포
+    const a = Math.random() * Math.PI * 2;
+    const y = Math.random() * 0.9 + 0.08; // 위쪽만
+    const rr = Math.sqrt(Math.max(0, 1 - y * y));
+    const R = 120 + Math.random() * 20;
+    const x = Math.cos(a) * rr * R, yy = y * R, z = Math.sin(a) * rr * R;
+    starPos.push(x, yy, z);
+    starBase.push(0.6 + Math.random() * 0.4);
+    starPhase.push(Math.random() * Math.PI * 2);
+  }
+  starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starPos, 3));
+  starGeo.setAttribute('color', new THREE.Float32BufferAttribute(new Array(900 * 3).fill(1), 3));
+  const starMat = new THREE.PointsMaterial({
+    size: 0.9, map: glowTex, vertexColors: true, transparent: true,
+    blending: THREE.AdditiveBlending, depthWrite: false, fog: false
+  });
+  const stars = new THREE.Points(starGeo, starMat);
+  scene.add(stars);
+
+  // ---------- 4-3. 달 + 후광 ----------
+  const moonMat = new THREE.SpriteMaterial({
+    map: glowTex, color: 0xfff6d8, transparent: true, opacity: 1.0,
+    blending: THREE.AdditiveBlending, depthWrite: false, fog: false
+  });
+  const moon = new THREE.Sprite(moonMat);
+  moon.scale.set(9, 9, 1);
+  moon.position.set(-45, 48, -90);
+  scene.add(moon);
+  const moonHaloMat = moonMat.clone();
+  moonHaloMat.opacity = 0.25;
+  const moonHalo = new THREE.Sprite(moonHaloMat);
+  moonHalo.scale.set(26, 26, 1);
+  moonHalo.position.copy(moon.position);
+  scene.add(moonHalo);
+
+  // ---------- 4-4. 어두운 산 실루엣 (원형 파티클) ----------
+  (function buildMountains() {
+    const mPos = [], mCol = [];
+    // 전방/후방 여러 산 능선
+    const ridges = [
+      { z: -45, x0: -60, x1: 60, h: 16, n: 2600 },
+      { z: -32, x0: -45, x1: 45, h: 10, n: 1600 },
+      { z: 48, x0: -60, x1: 60, h: 13, n: 1800 }
+    ];
+    ridges.forEach(rg => {
+      for (let i = 0; i < rg.n; i++) {
+        const t = Math.random();
+        const x = rg.x0 + (rg.x1 - rg.x0) * t;
+        // 능선 곡선: 사인파로 봉우리 모양
+        const bump = Math.abs(Math.sin(t * Math.PI * 3.5 + rg.z));
+        const h = rg.h * bump * (0.5 + Math.random() * 0.5);
+        const y = Math.random() * h;
+        mPos.push(x, y - 0.5, rg.z + (Math.random() - 0.5) * 6);
+        // 어두운 남색~보라 실루엣 (아래일수록 더 어둡게)
+        const shade = 0.10 + (y / rg.h) * 0.16;
+        mCol.push(shade * 0.8, shade * 0.8, shade * 1.6);
+        // 능선 꼭대기 서릿발
+        if (Math.random() < 0.12) {
+          mPos.push(x, y + 0.15, rg.z + (Math.random() - 0.5) * 6);
+          mCol.push(0.5, 0.55, 0.8);
+        }
+      }
+    });
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(mPos, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(mCol, 3));
+    scene.add(new THREE.Points(geo, solidMat));
+  })();
+
+  // ---------- 4-5. 오로라 리본 (은은한 물결) ----------
+  const auroras = [];
+  [
+    { color: 0x33ffcc, y: 38, z: -70, phase: 0 },
+    { color: 0x7766ff, y: 46, z: -80, phase: 2 }
+  ].forEach(cfg => {
+    const n = 240;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(n * 3), 3));
+    const mat = new THREE.PointsMaterial({
+      size: 2.6, map: glowTex, color: cfg.color, transparent: true, opacity: 0.10,
+      blending: THREE.AdditiveBlending, depthWrite: false, fog: false
+    });
+    const pts = new THREE.Points(geo, mat);
+    pts.userData = { n, ...cfg };
+    scene.add(pts);
+    auroras.push(pts);
+  });
+
+  // ============ 5. 내리는 눈 ============
+  const SNOW_COUNT = 4200;
+  const SNOW_TOP = 14, SNOW_RANGE = 26;
+  const snowGeo = new THREE.BufferGeometry();
+  const snowPos = new Float32Array(SNOW_COUNT * 3);
+  const snowSpeed = new Float32Array(SNOW_COUNT);
+  const snowDrift = new Float32Array(SNOW_COUNT);
+  for (let i = 0; i < SNOW_COUNT; i++) {
+    snowPos[i * 3] = (Math.random() - 0.5) * SNOW_RANGE * 2;
+    snowPos[i * 3 + 1] = Math.random() * SNOW_TOP;
+    snowPos[i * 3 + 2] = (Math.random() - 0.5) * SNOW_RANGE * 2;
+    snowSpeed[i] = 0.01 + Math.random() * 0.025;
+    snowDrift[i] = Math.random() * Math.PI * 2;
+  }
+  snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPos, 3));
+  const snowMat = new THREE.PointsMaterial({
+    size: 0.12, map: glowTex, color: 0xffffff, transparent: true, opacity: 0.85,
+    blending: THREE.AdditiveBlending, depthWrite: false
+  });
+  const snow = new THREE.Points(snowGeo, snowMat);
+  scene.add(snow);
+
+  // ============ 6. 인터랙션 ============
+  let gust = 1.0; // 클릭 시 눈보라
+  renderer.domElement.addEventListener('pointerdown', () => { gust = 3.0; });
+
+  window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  // ============ 7. 애니메이션 루프 ============
+  const starColAttr = starGeo.attributes.color;
+  const clock = new THREE.Clock();
+
+  function animate() {
+    requestAnimationFrame(animate);
+    const t = clock.getElapsedTime();
+
+    // 성 느리게 회전
+    castle.rotation.y += 0.0022;
+    halo.position.x = Math.sin(castle.rotation.y) * 0; // 후광은 고정
+
+    // 별 반짝임
+    for (let i = 0; i < 900; i++) {
+      const tw = starBase[i] * (0.55 + 0.45 * Math.sin(t * 1.5 + starPhase[i]));
+      starColAttr.setXYZ(i, tw, tw, tw * 1.1 > 1 ? 1 : tw * 1.1);
+    }
+    starColAttr.needsUpdate = true;
+
+    // 오로라 물결
+    auroras.forEach(a => {
+      const { n, y, z, phase } = a.userData;
+      const p = a.geometry.attributes.position;
+      for (let i = 0; i < n; i++) {
+        const tt = i / n;
+        const x = -55 + tt * 110;
+        const yy = y + Math.sin(tt * 6 + t * 0.7 + phase) * 3.5;
+        p.setXYZ(i, x, yy, z + Math.sin(tt * 3 + t * 0.4) * 4);
+      }
+      p.needsUpdate = true;
+      a.material.opacity = 0.08 + 0.05 * Math.sin(t * 0.8 + phase);
+    });
+
+    // 눈 내림 (gust 감쇠 포함)
+    gust += (1.0 - gust) * 0.015;
+    const sp = snowGeo.attributes.position;
+    for (let i = 0; i < SNOW_COUNT; i++) {
+      let y = sp.getY(i) - snowSpeed[i] * gust;
+      let x = sp.getX(i) + Math.sin(t * 0.8 + snowDrift[i]) * 0.006 * gust;
+      if (y < 0) {
+        y = SNOW_TOP;
+        x = (Math.random() - 0.5) * SNOW_RANGE * 2;
+        sp.setZ(i, (Math.random() - 0.5) * SNOW_RANGE * 2);
+      }
+      sp.setX(i, x);
+      sp.setY(i, y);
+    }
+    sp.needsUpdate = true;
+
+    controls.update();
+    renderer.render(scene, camera);
+  }
+  animate();
+</script>
+</body>
+</html>

@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <title>3D AI Particle Orb</title>
+  <style>
+    body {
+      margin: 0;
+      overflow: hidden;
+      background-color: #05050a;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+    }
+    canvas {
+      display: block;
+    }
+  </style>
+  <!-- Three.js 및 카메라 컨트롤 라이브러리 로드 (핵심 수정: 실제 동작하는 CDN 주소로 교체) -->
+  <!-- r128 : OrbitControls가 examples/js(전역 THREE.OrbitControls)로 제공되는 마지막 계열 중 하나 -->
+  <script src="three.min.js"></script>
+  <script src="OrbitControls.js"></script>
+</head>
+<body>
+
+<script>
+  // 1. 기본 씬, 카메라, 렌더러 설정
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+  camera.position.z = 4.5;
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setPixelRatio(window.devicePixelRatio);
+  document.body.appendChild(renderer.domElement);
+
+  // 마우스 회전/확대 컨트롤
+  const controls = new THREE.OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.05;
+
+  // 2. 파티클 구체 생성 (피보나치 구체 알고리즘으로 균일 분포)
+  const particleCount = 6000;
+  const radius = 1.6;
+  const geometry = new THREE.BufferGeometry();
+  const positions = new Float32Array(particleCount * 3);
+  const originalPositions = new Float32Array(particleCount * 3);
+  const colors = new Float32Array(particleCount * 3);
+
+  const color1 = new THREE.Color(0x00ffff); // 시안 (하늘색)
+  const color2 = new THREE.Color(0x9d00ff); // 보라색
+
+  for (let i = 0; i < particleCount; i++) {
+    const phi = Math.acos(-1 + (2 * i) / particleCount);
+    const theta = Math.sqrt(particleCount * Math.PI) * phi;
+
+    const x = radius * Math.cos(theta) * Math.sin(phi);
+    const y = radius * Math.sin(theta) * Math.sin(phi);
+    const z = radius * Math.cos(phi);
+
+    positions[i * 3] = x;
+    positions[i * 3 + 1] = y;
+    positions[i * 3 + 2] = z;
+
+    originalPositions[i * 3] = x;
+    originalPositions[i * 3 + 1] = y;
+    originalPositions[i * 3 + 2] = z;
+
+    // 높이에 따른 그라데이션 색상 적용
+    const mixedColor = color1.clone().lerp(color2, (y + radius) / (2 * radius));
+    colors[i * 3] = mixedColor.r;
+    colors[i * 3 + 1] = mixedColor.g;
+    colors[i * 3 + 2] = mixedColor.b;
+  }
+
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+  // 3. 빛나는 파티클 재질(Shader/Canvas 텍스처) 생성
+  function createGlowTexture() {
+    const canvas = document.createElement('canvas');
+    canvas.width = 32;
+    canvas.height = 32;
+    const ctx = canvas.getContext('2d');
+    const gradient = ctx.createRadialGradient(16, 16, 0, 16, 16, 16);
+    gradient.addColorStop(0, 'rgba(255, 255, 255, 1)');
+    gradient.addColorStop(0.3, 'rgba(255, 255, 255, 0.8)');
+    gradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, 32, 32);
+    return new THREE.CanvasTexture(canvas);
+  }
+
+  const material = new THREE.PointsMaterial({
+    size: 0.045,
+    map: createGlowTexture(),
+    vertexColors: true,
+    transparent: true,
+    blending: THREE.AdditiveBlending, // 빛이 겹칠수록 밝아지는 효과
+    depthWrite: false
+  });
+
+  const orb = new THREE.Points(geometry, material);
+  scene.add(orb);
+
+  // 4. 클릭 시 파동 효과 변수
+  let pulse = 0;
+  window.addEventListener('pointerdown', () => {
+    pulse = 0.6;
+  });
+
+  // 5. 애니메이션 루프 (물결 효과 계산)
+  const clock = new THREE.Clock();
+
+  function animate() {
+    requestAnimationFrame(animate);
+    const time = clock.getElapsedTime();
+
+    // 클릭 파동 감쇠
+    pulse *= 0.92;
+
+    const posAttr = geometry.attributes.position;
+    for (let i = 0; i < particleCount; i++) {
+      const ix = i * 3;
+      const iy = i * 3 + 1;
+      const iz = i * 3 + 2;
+
+      const ox = originalPositions[ix];
+      const oy = originalPositions[iy];
+      const oz = originalPositions[iz];
+
+      // 3D 사인파를 조합한 유기적인 물결(일렁임) 계산
+      const wave = Math.sin(ox * 2.5 + time * 2.5) * 0.08 +
+                   Math.cos(oy * 2.5 + time * 2.0) * 0.08 +
+                   Math.sin(oz * 2.5 + time * 3.0) * 0.08;
+
+      const scale = 1 + wave + pulse * Math.sin(oy * 5 - time * 10) * 0.2;
+
+      posAttr.array[ix] = ox * scale;
+      posAttr.array[iy] = oy * scale;
+      posAttr.array[iz] = oz * scale;
+    }
+    posAttr.needsUpdate = true;
+
+    // 구체 자체의 천천히 회전
+    orb.rotation.y += 0.003;
+    orb.rotation.x += 0.001;
+
+    controls.update();
+    renderer.render(scene, camera);
+  }
+
+  // 창 크기 조절 대응
+  window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  animate();
+</script>
+</body>
+</html>
