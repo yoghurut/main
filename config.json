@@ -1,0 +1,14 @@
+{
+  "backend": "amperite",
+  "amperite": {
+    "base_url": "http://127.0.0.1:8080",
+    "model": "qwen4",
+    "api_key": ""
+  },
+  "ollama": {
+    "base_url": "http://127.0.0.1:11434",
+    "default_model": "exaone3.5:7.8b",
+    "engine_path": "C:\\ollama\\ollama.exe",
+    "model_path": "C:\\ollama\\models"
+  }
+}

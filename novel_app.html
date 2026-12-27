@@ -1,0 +1,758 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>통합 소설 스튜디오 + 분석</title>
+<style>
+  :root { --bg:#12141a; --panel:#1b1e27; --panel2:#232734; --txt:#e8eaf0; --sub:#9aa0b0; --accent:#7c9cff; --danger:#ff7c7c; --ok:#7cffb2; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt); font-family:"Malgun Gothic","Apple SD Gothic Neo",sans-serif; font-size:14px; }
+  header { display:flex; align-items:center; gap:12px; padding:10px 16px; background:var(--panel); border-bottom:1px solid #2c3040; flex-wrap:wrap; }
+  header h1 { font-size:16px; margin:0; }
+  .tabs { display:flex; gap:4px; margin-left:8px; }
+  .tab { padding:8px 16px; background:var(--panel2); border:1px solid #333849; border-radius:8px 8px 0 0; cursor:pointer; color:var(--sub); }
+  .tab.active { background:var(--bg); color:var(--txt); border-bottom-color:var(--bg); font-weight:bold; }
+  .page { display:none; padding:14px; }
+  .page.active { display:block; }
+  .row { display:flex; gap:12px; align-items:flex-start; flex-wrap:wrap; }
+  .col { flex:1; min-width:320px; }
+  .panel { background:var(--panel); border:1px solid #2c3040; border-radius:10px; padding:12px; margin-bottom:12px; }
+  .panel h3 { margin:0 0 8px; font-size:14px; color:var(--accent); }
+  label { display:block; color:var(--sub); font-size:12px; margin:8px 0 3px; }
+  input[type=text], input[type=password], select, textarea {
+    width:100%; background:var(--panel2); color:var(--txt); border:1px solid #333849;
+    border-radius:6px; padding:7px 9px; font-family:inherit; font-size:13px;
+  }
+  textarea { resize:vertical; line-height:1.6; }
+  button { background:var(--accent); color:#0d1020; border:none; border-radius:6px; padding:8px 14px; font-weight:bold; cursor:pointer; margin:4px 4px 0 0; font-family:inherit; }
+  button.sec { background:var(--panel2); color:var(--txt); border:1px solid #3a4056; }
+  button.danger { background:var(--danger); }
+  button:disabled { opacity:.5; cursor:wait; }
+  .status { font-size:12px; color:var(--sub); margin-top:6px; min-height:16px; white-space:pre-wrap; }
+  .status.ok { color:var(--ok); } .status.err { color:var(--danger); }
+  .chapter-list { max-height:220px; overflow-y:auto; }
+  .chapter-item { padding:6px 8px; border-radius:6px; cursor:pointer; color:var(--sub); }
+  .chapter-item:hover { background:var(--panel2); }
+  .chapter-item.active { background:#2a3050; color:var(--txt); font-weight:bold; }
+  .char-row { display:flex; gap:6px; margin-bottom:4px; }
+  .char-row input { flex:1; }
+  .flexline { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .badge { font-size:11px; padding:2px 8px; border-radius:10px; background:var(--panel2); color:var(--sub); }
+  pre.out { white-space:pre-wrap; background:var(--panel2); border-radius:8px; padding:10px; max-height:300px; overflow-y:auto; font-family:inherit; font-size:13px; }
+  .small { font-size:12px; color:var(--sub); }
+</style>
+</head>
+<body>
+<header>
+  <h1>📚 통합 소설 스튜디오 + 분석</h1>
+  <div class="tabs">
+    <div class="tab active" data-page="studio" onclick="showPage('studio')">✍️ 스튜디오</div>
+    <div class="tab" data-page="analysis" onclick="showPage('analysis')">🔍 분석</div>
+    <div class="tab" data-page="settings" onclick="showPage('settings')">⚙️ 설정</div>
+  </div>
+  <span class="badge" id="backendBadge">백엔드: ?</span>
+  <div style="flex:1"></div>
+  <button class="sec" onclick="$('jsonFileInput').click()">📂 JSON 불러오기</button>
+  <input type="file" id="jsonFileInput" accept=".json,application/json" style="display:none" onchange="loadLocalJson(this)">
+  <button class="sec" onclick="$('styleFileInput').click()">📖 문체 참고</button>
+  <input type="file" id="styleFileInput" accept=".txt,.md,text/plain" style="display:none" onchange="loadStyleRef(this)">
+  <span class="badge" id="styleRefBadge" style="display:none;cursor:pointer" title="클릭하면 참고 텍스트 해제" onclick="clearStyleRef()">📖 없음</span>
+  <select id="fileSelect" style="width:220px" onchange="loadProject(this.value)"></select>
+  <button class="sec" onclick="loadFileList()">🔄</button>
+</header>
+
+<!-- ══════════ 스튜디오 탭 ══════════ -->
+<div class="page active" id="page-studio">
+  <div class="row">
+    <div class="col" style="max-width:300px">
+      <div class="panel">
+        <h3>작품 설정</h3>
+        <label>제목</label><input type="text" id="sv_title" oninput="novel.title=this.value">
+        <label>장르</label><input type="text" id="sv_genre" oninput="novel.genre=this.value">
+        <label>시점</label><input type="text" id="sv_pov" oninput="novel.pov=this.value">
+        <label>말투</label><input type="text" id="sv_speech" oninput="novel.speech=this.value">
+        <label>문체</label><input type="text" id="sv_style" oninput="novel.style=this.value">
+      </div>
+      <div class="panel">
+        <h3>등장인물</h3>
+        <div id="charList"></div>
+        <button class="sec" onclick="addChar()">+ 인물 추가</button>
+      </div>
+      <div class="panel">
+        <h3>세계관 / 설정 노트</h3>
+        <textarea id="sv_bible" rows="6" oninput="novel.story_bible=this.value"></textarea>
+      </div>
+    </div>
+    <div class="col" style="max-width:260px">
+      <div class="panel">
+        <h3>장 목록</h3>
+        <div class="chapter-list" id="studioChapters"></div>
+        <button class="sec" onclick="addChapter()">+ 장 추가</button>
+      </div>
+      <div class="panel">
+        <h3>프롬프트 슬롯</h3>
+        <label>프롬프트 1</label><textarea id="sv_p1" rows="3" oninput="novel.prompt1=this.value"></textarea>
+        <label>프롬프트 2</label><textarea id="sv_p2" rows="3" oninput="novel.prompt2=this.value"></textarea>
+        <label>프롬프트 3</label><textarea id="sv_p3" rows="3" oninput="novel.prompt3=this.value"></textarea>
+      </div>
+    </div>
+    <div class="col">
+      <div class="panel">
+        <h3>✍️ 본문 편집 <span class="small" id="sv_chName"></span></h3>
+        <textarea id="sv_content" rows="18" placeholder="본문을 입력하세요"></textarea>
+        <div class="flexline">
+          <label style="margin:0"><input type="checkbox" id="sv_keyframe"> 키프레임 모드</label>
+          <select id="sv_pslot" style="width:auto"><option value="">프롬프트 슬롯 (없음)</option><option value="prompt1">1</option><option value="prompt2">2</option><option value="prompt3">3</option></select>
+        </div>
+        <div class="flexline" style="margin-top:8px">
+          <select id="studioBackend" style="width:auto"></select>
+          <select id="studioModel" style="width:auto;min-width:140px"><option value="">기본 모델</option></select>
+          <button onclick="aiContinue()">✍️ 이어쓰기</button>
+          <button onclick="callEditModal()" class="sec">🔧 교정</button>
+        </div>
+        <div class="status" id="studioStatus"></div>
+        <div class="flexline" style="margin-top:6px">
+          <button onclick="saveProject()">💾 프로젝트 저장</button>
+          <span class="small">저장 시 같은 이름의 .md도 갱신됩니다.</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════ 분석 탭 ══════════ -->
+<div class="page" id="page-analysis">
+  <div class="row">
+    <div class="col" style="max-width:280px">
+      <div class="panel">
+        <h3>장 선택</h3>
+        <div class="chapter-list" id="analysisChapters"></div>
+      </div>
+      <div class="panel">
+        <h3>분석 옵션</h3>
+        <label>모드</label>
+        <select id="an_mode"><option value="정리">정리 (요약·사건·복선)</option><option value="검수">검수 (문장 단위 피드백)</option></select>
+        <div class="flexline" style="margin-top:8px">
+          <select id="analysisBackend" style="width:auto"></select>
+          <select id="analysisModel" style="width:auto;min-width:140px"><option value="">기본 모델</option></select>
+        </div>
+        <button onclick="analyzeChapter()" id="btnAnalyze" style="width:100%;margin-top:8px">🔍 분석 실행</button>
+        <div class="status" id="analysisStatus"></div>
+      </div>
+    </div>
+    <div class="col">
+      <div class="panel">
+        <h3>장 본문 편집 <span class="small" id="an_chName"></span></h3>
+        <textarea id="an_content" rows="12" placeholder="장을 선택하면 본문이 표시됩니다"></textarea>
+        <button class="sec" onclick="saveChapter()">💾 장 저장 (JSON/MD 반영)</button>
+      </div>
+      <div class="panel">
+        <h3>분석 결과 <span class="small" id="an_resultMeta"></span></h3>
+        <textarea id="an_result" rows="14" placeholder="분석 결과가 여기에 표시됩니다 (수정 가능)"></textarea>
+        <button onclick="saveReport()">📄 리포트로 저장 (_분석리포트.md)</button>
+        <div class="status" id="reportStatus"></div>
+      </div>
+      <div class="panel" id="proofPanel" style="display:none">
+        <h3>🔧 문장 검수 <span class="small" id="proofProgress"></span></h3>
+        <div id="proofBody"></div>
+        <div class="flexline" style="margin-top:8px">
+          <button onclick="proofApply()">✅ 반영</button>
+          <button class="sec" onclick="proofSkip()">⏭ 넘김</button>
+          <button class="sec" onclick="proofAbort()">✖ 종료</button>
+        </div>
+        <div class="status" id="proofStatus"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════ 설정 탭 ══════════ -->
+<div class="page" id="page-settings">
+  <div class="row">
+    <div class="col">
+      <div class="panel">
+        <h3>기본 백엔드</h3>
+        <select id="cfg_backend" onchange="onBackendChange()">
+          <option value="amperite">amperite (Qwen4-35B-A3B)</option>
+          <option value="ollama">Ollama</option>
+        </select>
+        <div class="status" id="connStatus"></div>
+      </div>
+      <div class="panel">
+        <h3>amperite 설정</h3>
+        <label>Base URL</label><input type="text" id="cfg_amp_url" placeholder="http://127.0.0.1:8080">
+        <label>모델 ID</label><input type="text" id="cfg_amp_model" placeholder="Qwen4-35B-A3B-FP8 또는 qwen4">
+        <label>API 키 (없으면 비워둠)</label><input type="password" id="cfg_amp_key" placeholder="비어 있으면 키 없음">
+        <button class="sec" onclick="testConn('amperite')">🔌 연결 테스트</button>
+      </div>
+    </div>
+    <div class="col">
+      <div class="panel">
+        <h3>Ollama 설정</h3>
+        <label>Base URL</label><input type="text" id="cfg_oll_url" placeholder="http://127.0.0.1:11434">
+        <label>기본 모델</label>
+        <div class="flexline">
+          <select id="cfg_oll_model" style="flex:1"><option value="">(모델 목록 조회 필요)</option></select>
+          <button class="sec" onclick="fetchOllamaModels()">목록</button>
+        </div>
+        <label>엔진 경로 (ollama.exe)</label><input type="text" id="cfg_oll_exe">
+        <label>모델 저장 경로</label><input type="text" id="cfg_oll_models">
+        <div class="flexline" style="margin-top:8px">
+          <button onclick="engineStart()">▶ 엔진 시작</button>
+          <button class="danger" onclick="engineStop()">■ 엔진 종료</button>
+          <button class="sec" onclick="testConn('ollama')">🔌 연결 테스트</button>
+        </div>
+        <div class="status" id="engineStatus"></div>
+      </div>
+      <div class="panel">
+        <h3>저장</h3>
+        <button onclick="saveConfig()">💾 설정 저장 (config.json)</button>
+        <div class="status" id="cfgStatus"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+// ── 전역 상태 ──
+let novel = null;
+let currentFile = "";
+let currentChapterIdx = -1;
+let analysisChapterIdx = -1;
+let config = null;
+let ollamaModels = [];
+
+function $(id){ return document.getElementById(id); }
+function setStatus(el, msg, cls){ const e=$(el); e.textContent=msg||""; e.className="status "+(cls||""); }
+
+function showPage(p){
+  document.querySelectorAll(".tab").forEach(t=>t.classList.toggle("active", t.dataset.page===p));
+  document.querySelectorAll(".page").forEach(e=>e.classList.toggle("active", e.id==="page-"+p));
+  if(p==="settings") loadConfig();
+}
+
+// ── 파일 목록 / 로드 ──
+async function loadFileList(){
+  try{
+    const r = await fetch("/files"); const d = await r.json();
+    const sel = $("fileSelect"); sel.innerHTML="";
+    (d.files||[]).forEach(f=>{ const o=document.createElement("option"); o.value=f; o.textContent=f; sel.appendChild(o); });
+    if(d.files && d.files.length && !currentFile){ sel.value=d.files[0]; loadProject(d.files[0]); }
+  }catch(e){ alert("파일 목록 실패: "+e); }
+}
+
+async function loadProject(fname){
+  if(!fname) return;
+  currentFile = fname;
+  try{
+    const r = await fetch("/load?file="+encodeURIComponent(fname));
+    if(!r.ok){ const e=await r.json(); setStatus("studioStatus", e.error||"로드 실패","err"); return; }
+    novel = await r.json();
+    currentChapterIdx = -1;
+    fillStudio();
+    renderChapterLists();
+    setStatus("studioStatus", "로드됨: "+fname, "ok");
+  }catch(e){ setStatus("studioStatus","로드 실패: "+e,"err"); }
+}
+
+function normalizeCharacters(obj){
+  if(typeof obj.characters === "string"){
+    obj.characters = obj.characters.split(/\r?\n/).map(l=>l.trim()).filter(Boolean).map(l=>{
+      const m = l.match(/^([^:：]+)[:：]\s*(.*)$/);
+      return m ? {name:m[1].trim(), desc:m[2].trim()} : {name:l, desc:""};
+    });
+  }
+  obj.characters = obj.characters || [];
+  obj.chapters = obj.chapters || [];
+  return obj;
+}
+
+function loadLocalJson(input){
+  const f = input.files && input.files[0];
+  input.value = "";
+  if(!f) return;
+  const rd = new FileReader();
+  rd.onload = () => {
+    try{
+      let obj = JSON.parse(rd.result);
+      if(!obj || typeof obj !== "object" || Array.isArray(obj)) throw new Error("JSON 객체가 아닙니다");
+      normalizeCharacters(obj);
+      novel = obj;
+      currentFile = f.name;
+      currentChapterIdx = -1;
+      // 드롭다운에 현재 파일 반영
+      const sel = $("fileSelect");
+      if(![...sel.options].some(o=>o.value===f.name)){
+        const o=document.createElement("option"); o.value=f.name; o.textContent=f.name+" (내 파일)"; sel.appendChild(o);
+      }
+      sel.value = f.name;
+      fillStudio();
+      renderChapterLists();
+      setStatus("studioStatus", "불러옴: "+f.name+" (💾 저장 시 프로젝트 폴더에 저장됩니다)", "ok");
+    }catch(e){ setStatus("studioStatus","JSON 불러오기 실패: "+e.message,"err"); }
+  };
+  rd.onerror = () => setStatus("studioStatus","파일 읽기 실패","err");
+  rd.readAsText(f, "utf-8");
+}
+
+// ── 문체 참고 텍스트 (책 등 .txt/.md) ──
+let styleRefText = "", styleRefName = "";
+function loadStyleRef(input){
+  const f = input.files && input.files[0];
+  input.value = "";
+  if(!f) return;
+  const rd = new FileReader();
+  rd.onload = () => {
+    styleRefText = (rd.result || "").trim();
+    styleRefName = f.name;
+    const b = $("styleRefBadge");
+    b.style.display = "";
+    b.textContent = "📖 " + f.name.slice(0,14) + (f.name.length>14?"…":"") + " ✕";
+    setStatus("studioStatus", "문체 참고 로드됨: "+f.name+" ("+styleRefText.length+"자, 앞부분만 AI에 전달)", "ok");
+  };
+  rd.onerror = () => setStatus("studioStatus","문체 참고 파일 읽기 실패","err");
+  rd.readAsText(f, "utf-8");
+}
+function clearStyleRef(){
+  styleRefText = ""; styleRefName = "";
+  $("styleRefBadge").style.display = "none";
+  setStatus("studioStatus", "문체 참고 해제됨", "");
+}
+
+function fillStudio(){
+  if(!novel) return;
+  $("sv_title").value=novel.title||""; $("sv_genre").value=novel.genre||"";
+  $("sv_pov").value=novel.pov||""; $("sv_speech").value=novel.speech||"";
+  $("sv_style").value=novel.style||""; $("sv_bible").value=novel.story_bible||"";
+  $("sv_p1").value=novel.prompt1||""; $("sv_p2").value=novel.prompt2||""; $("sv_p3").value=novel.prompt3||"";
+  renderChars();
+  if(novel.chapters && novel.chapters.length) selectChapter(0);
+  else { $("sv_content").value=""; $("sv_chName").textContent="(장 없음)"; }
+}
+
+function renderChars(){
+  const box=$("charList"); box.innerHTML="";
+  (novel.characters||[]).forEach((c,i)=>{
+    if(typeof c==="string") novel.characters[i]={name:"",desc:c,on:true};
+    c=novel.characters[i];
+    const row=document.createElement("div"); row.className="char-row";
+    const ck=document.createElement("input"); ck.type="checkbox"; ck.checked=(c.on!==false); ck.title="AI 생성에 참여할 인물(해제 시 출연 금지)";
+    ck.onchange=()=>{ novel.characters[i].on=ck.checked; };
+    const nm=document.createElement("input"); nm.type="text"; nm.value=(c.name||""); nm.placeholder="이름";
+    nm.oninput=()=>{ novel.characters[i].name=nm.value; };
+    const ds=document.createElement("input"); ds.type="text"; ds.value=(c.desc||""); ds.placeholder="설명";
+    ds.oninput=()=>{ novel.characters[i].desc=ds.value; };
+    const del=document.createElement("button"); del.className="sec"; del.textContent="✕";
+    del.onclick=()=>{ novel.characters.splice(i,1); renderChars(); };
+    row.append(ck,nm,ds,del); box.appendChild(row);
+  });
+}
+function addChar(){ novel.characters.push({name:"",desc:"",on:true}); renderChars(); }
+function selectedCharNames(){
+  return (novel.characters||[]).filter(c=>c && c.on!==false && (c.name||"").trim()).map(c=>(c.name||"").trim());
+}
+
+function renderChapterLists(){
+  const mk=(boxId, activeIdx, onSel)=>{
+    const box=$(boxId); box.innerHTML="";
+    (novel.chapters||[]).forEach((ch,i)=>{
+      const d=document.createElement("div"); d.className="chapter-item"+(i===activeIdx?" active":"");
+      d.textContent=ch.name||("장 "+(i+1));
+      d.onclick=()=>onSel(i);
+      box.appendChild(d);
+    });
+  };
+  mk("studioChapters", currentChapterIdx, i=>selectChapter(i));
+  mk("analysisChapters", analysisChapterIdx, i=>selectAnalysisChapter(i));
+}
+
+function selectChapter(i){
+  currentChapterIdx=i;
+  const ch=(novel.chapters||[])[i]; if(!ch) return;
+  $("sv_chName").textContent=ch.name||"";
+  $("sv_content").value=ch.content||"";
+  renderChapterLists();
+}
+function addChapter(){
+  const name=prompt("장 이름을 입력하세요","제 "+((novel.chapters||[]).length+1)+"장");
+  if(name===null) return;
+  novel.chapters=novel.chapters||[]; novel.chapters.push({name:name,content:""});
+  renderChapterLists(); selectChapter(novel.chapters.length-1);
+}
+function saveChapterContent(){
+  if(currentChapterIdx<0) return;
+  novel.chapters[currentChapterIdx].content=$("sv_content").value;
+}
+
+// ── 스튜디오: AI ──
+// ✍️ 이어쓰기: 커서 앞뒤 본문 컨텍스트를 보내고, 생성 결과를 모달에서 확인/수정 후 반영하면 커서 위치에 삽입
+let editMode = null; // "edit"=교정(선택부 교체) | "continue"=이어쓰기(커서 삽입)
+async function aiContinue(){
+  saveChapterContent();
+  const ta=$("sv_content");
+  const pos=ta.selectionStart;
+  const idx=currentChapterIdx;
+  const ch=idx>=0?(novel.chapters[idx]||{}):{};
+  const pslot=$("sv_pslot").value;
+  const instruction = pslot ? (novel[pslot] || "") : "";
+  const body={ action:"continue", backend:$("studioBackend").value, model:$("studioModel").value,
+               novel:novel, chapter:ch.name||"", context:ta.value.slice(0,pos), context_after:ta.value.slice(pos), instruction:instruction, style_ref:styleRefText, allowed_chars:selectedCharNames() };
+  editMode="continue";
+  editRange={start:pos,end:pos};
+  $("editModalTitle").textContent="✍️ 이어쓰기 결과";
+  $("editModal").style.display="flex";
+  $("editModalInfo").textContent=`커서 위치(${pos}자 지점)에 이어쓸 본문을 생성 중… (몇십 초 소요될 수 있음)`;
+  setEditModalStatus("");
+  const sug=$("editSuggest");
+  sug.value=""; sug.disabled=true;
+  $("btnApplyEdit").disabled=true;
+  setStatus("studioStatus","AI 이어쓰기 중… (생성 완료 후 모달에서 확인하세요)");
+  try{
+    const r=await fetch("/ai",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+    const d=await r.json();
+    if(editMode!=="continue") return; // 그 사이 다른 모드가 열렸으면 무시
+    if(!r.ok) throw new Error(d.error||("HTTP "+r.status));
+    sug.disabled=false;
+    const t=(d.result||"").trim();
+    if(!t){ $("btnApplyEdit").disabled=true; setEditModalStatus("생성된 결과가 없습니다 — 취소로 닫을 수 있습니다.","err"); return; }
+    $("btnApplyEdit").disabled=false;
+    sug.value=t;
+    $("editModalInfo").textContent=`아래 내용을 확인·수정 후 반영하면 커서 위치 ${pos}자에 삽입됩니다. 취소하면 본문에 아무것도 삽입되지 않습니다.`;
+    setEditModalStatus("완료","ok");
+    setStatus("studioStatus","이어쓰기 생성 완료 — 모달에서 확인 후 반영하세요.","ok");
+    sug.focus();
+  }catch(err){
+    if(editMode!=="continue") return;
+    sug.disabled=false;
+    $("btnApplyEdit").disabled=true;
+    setEditModalStatus("AI 실패: "+err.message+" — 취소로 닫을 수 있습니다.","err");
+    setStatus("studioStatus","AI 실패: "+err.message,"err");
+  }
+}
+
+// ── 교정: 선택 부분만 AI 제안 → 모달에서 반영/취소 ──
+let editRange = null;
+function setEditModalStatus(msg,cls){ const el=$("editModalStatus"); el.textContent=msg||""; el.className="status"+(cls?" "+cls:""); }
+function closeEditModal(){ $("editModal").style.display="none"; editRange=null; editMode=null; }
+async function callEditModal(){
+  saveChapterContent();
+  const ta=$("sv_content");
+  const s=ta.selectionStart, e=ta.selectionEnd;
+  if(s===e || !ta.value.slice(s,e).trim()){
+    setStatus("studioStatus","교정할 본문을 드래그로 선택하세요.","err"); return;
+  }
+  editRange={start:s,end:e};
+  editMode="edit";
+  $("editModalTitle").textContent="🔧 AI 교정 제안";
+  const idx=currentChapterIdx;
+  const ch=idx>=0?(novel.chapters[idx]||{}):{};
+  const modal=$("editModal");
+  modal.style.display="flex";
+  $("editModalInfo").textContent=`선택한 ${e-s}자에 대한 AI 제안을 불러오는 중… (몇십 초 소요될 수 있음)`;
+  setEditModalStatus("");
+  const sug=$("editSuggest");
+  sug.value=""; sug.disabled=true;
+  $("btnApplyEdit").disabled=true;
+  const pslot=$("sv_pslot").value;
+  const instruction = pslot ? ($("sv_pslot").options[$("sv_pslot").selectedIndex].dataset.text || novel[pslot] || "") : "";
+  const body={ action:"edit", backend:$("studioBackend").value, model:$("studioModel").value,
+               novel:novel, chapter:ch.name||"", context:ta.value.slice(s,e), instruction:instruction, style_ref:styleRefText, allowed_chars:selectedCharNames() };
+  try{
+    const r=await fetch("/ai",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+    const d=await r.json();
+    if(editMode!=="edit") return; // 그 사이 다른 모드가 열렸으면 무시
+    if(!r.ok) throw new Error(d.error||("HTTP "+r.status));
+    sug.disabled=false;
+    $("btnApplyEdit").disabled=false;
+    sug.value=d.result||"";
+    $("editModalInfo").textContent=`선택한 ${e-s}자를 AI가 다시 제안합니다. 수정 후 반영할 수 있습니다.`;
+    setEditModalStatus("완료","ok");
+    sug.focus();
+  }catch(err){
+    if(editMode!=="edit") return;
+    sug.disabled=false;
+    $("btnApplyEdit").disabled=false;
+    setEditModalStatus("AI 실패: "+err.message+" — 취소로 닫을 수 있습니다.","err");
+  }
+}
+function applyEditResult(){
+  if(!editRange){ closeEditModal(); return; }
+  const ta=$("sv_content");
+  const t=$("editSuggest").value;
+  const mode=editMode;
+  ta.value = ta.value.slice(0,editRange.start) + t + ta.value.slice(editRange.end);
+  ta.focus(); ta.setSelectionRange(editRange.start, editRange.start+t.length);
+  saveChapterContent();
+  closeEditModal();
+  setStatus("studioStatus", mode==="continue" ? "커서 위치에 이어쓰기 본문을 삽입했습니다." : "선택 구간을 AI 제안으로 치환했습니다.", "ok");
+}
+
+async function saveProject(){
+  if(!currentFile){ alert("열린 파일이 없습니다."); return; }
+  saveChapterContent();
+  try{
+    const r=await fetch("/save",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({filename:currentFile, novel:novel})});
+    const d=await r.json();
+    setStatus("studioStatus", d.ok?d.message:(d.error||"저장 실패"), d.ok?"ok":"err");
+  }catch(e){ setStatus("studioStatus","저장 실패: "+e,"err"); }
+}
+
+// ── 분석 탭 ──
+function selectAnalysisChapter(i){
+  analysisChapterIdx=i;
+  const ch=(novel.chapters||[])[i]; if(!ch) return;
+  $("an_chName").textContent=ch.name||"";
+  $("an_content").value=ch.content||"";
+  renderChapterLists();
+}
+async function analyzeChapter(){
+  if(analysisChapterIdx<0 || !novel){ setStatus("analysisStatus","장을 먼저 선택하세요.","err"); return; }
+  const ch=novel.chapters[analysisChapterIdx];
+  const body={ backend:$("analysisBackend").value, model:$("analysisModel").value,
+               chapter:ch.name||"", content:$("an_content").value, mode:$("an_mode").value };
+  $("btnAnalyze").disabled=true;
+  setStatus("analysisStatus","분석 중… (num_ctx 8192, 최대 수분 소요)");
+  try{
+    const r=await fetch("/analyze_chapter",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+    const d=await r.json();
+    if(!r.ok) throw new Error(d.error||("HTTP "+r.status));
+    if(body.mode==="검수" && Array.isArray(d.fixes) && d.fixes.length){
+      $("an_result").value=""; $("an_resultMeta").textContent=" — "+(ch.name||"")+" (검수 진행)";
+      startProofFlow(d.fixes);
+      setStatus("analysisStatus","검수 제안 "+d.fixes.length+"건 — 문장별로 반영/넘김을 선택하세요.","ok");
+    } else if(body.mode==="검수"){
+      hideProof();
+      $("an_result").value=d.result||"";
+      $("an_resultMeta").textContent=" — "+(ch.name||"")+" (검수)";
+      if(Array.isArray(d.fixes)) setStatus("analysisStatus","수정할 문장을 찾지 못했습니다.","ok");
+      else setStatus("analysisStatus","경고: JSON 파싱 실패 — 원문 결과를 표시합니다.","err");
+    } else {
+      hideProof();
+      $("an_result").value=d.result||"";
+      $("an_resultMeta").textContent=" — "+(ch.name||"")+" ("+body.mode+")";
+      setStatus("analysisStatus","분석 완료","ok");
+    }
+  }catch(e){ setStatus("analysisStatus","분석 실패: "+e.message,"err"); }
+  finally{ $("btnAnalyze").disabled=false; }
+}
+
+// ── 검수 반영/넘김 흐름 ──
+let proofList=[], proofIdx=0, proofApplied=0, proofSkipped=0, proofLog=[];
+function hideProof(){ $("proofPanel").style.display="none"; }
+function startProofFlow(fixes){
+  proofList=fixes; proofIdx=0; proofApplied=0; proofSkipped=0; proofLog=[];
+  $("proofPanel").style.display="block";
+  renderProof();
+}
+function renderProof(){
+  const body=$("proofBody"); body.textContent="";
+  if(proofIdx>=proofList.length){ finishProof(); return; }
+  const it=proofList[proofIdx];
+  $("proofProgress").textContent=(proofIdx+1)+" / "+proofList.length;
+  const mk=(tag,txt,cls)=>{ const e=document.createElement(tag); if(cls) e.className=cls; e.textContent=txt; body.appendChild(e); return e; };
+  mk("div","원문","small"); mk("div","「"+it.s+"」");
+  mk("div","이유","small"); mk("div",it.r||"-");
+  mk("div","수정안","small"); mk("div",it.f||"-");
+  setStatus("proofStatus","반영 시 본문에 적용되고 다음 문장으로 넘어갑니다.");
+}
+function findSentenceRange(text,s){
+  let i=text.indexOf(s); if(i>=0) return [i,i+s.length];
+  const isWs=c=>/\s/.test(c);
+  const stripped=[], idxMap=[];
+  for(let k=0;k<text.length;k++){ if(!isWs(text[k])){ stripped.push(text[k]); idxMap.push(k); } }
+  const ts=stripped.join(""), bs=[...s].filter(c=>!isWs(c)).join("");
+  if(!bs) return null;
+  const pos=ts.indexOf(bs); if(pos<0) return null;
+  const start=idxMap[pos], endChar=idxMap[pos+bs.length-1];
+  let end=endChar+1; while(end<text.length && isWs(text[end])) end++;
+  return [start,end];
+}
+function proofApply(){
+  const it=proofList[proofIdx];
+  const ta=$("an_content"); const text=ta.value;
+  const range=findSentenceRange(text,it.s);
+  if(range && novel && novel.chapters[analysisChapterIdx]){
+    ta.value=text.slice(0,range[0])+it.f+text.slice(range[1]);
+    novel.chapters[analysisChapterIdx].content=ta.value;
+    proofApplied++; proofLog.push("✅ 반영 ("+(proofIdx+1)+"): 「"+it.s.slice(0,30)+(it.s.length>30?"…":"")+"」 → 수정 적용");
+  } else {
+    proofLog.push("❌ 반영 실패 ("+(proofIdx+1)+"): 「"+it.s.slice(0,30)+"…」 원문을 본문에서 찾지 못함");
+  }
+  proofIdx++; renderProof();
+}
+function proofSkip(){
+  const it=proofList[proofIdx];
+  proofSkipped++; proofLog.push("⏭ 넘김 ("+(proofIdx+1)+"): 「"+it.s.slice(0,30)+(it.s.length>30?"…":"")+"」");
+  proofIdx++; renderProof();
+}
+function proofAbort(){ finishProof(); }
+function finishProof(){
+  hideProof();
+  const unprocessed=proofList.length-proofApplied-proofSkipped;
+  let md="## 검수 결과 요약\n\n- 제안: "+proofList.length+"건\n- 반영: "+proofApplied+"건\n- 넘김: "+proofSkipped+"건\n";
+  if(unprocessed>0) md+="\n(미처리: "+unprocessed+"건)\n";
+  if(proofLog.length){ md+="\n### 처리 기록\n"; proofLog.forEach(l=>{ md+="- "+l+"\n"; }); }
+  $("an_result").value=md;
+  $("an_resultMeta").textContent=" — 검수 완료";
+  setStatus("analysisStatus","검수 종료 — 반영 "+proofApplied+" / 넘김 "+proofSkipped,"ok");
+}
+async function saveChapter(){
+  if(analysisChapterIdx<0 || !novel){ alert("장을 선택하세요."); return; }
+  const ch=novel.chapters[analysisChapterIdx];
+  const content=$("an_content").value;
+  try{
+    const r=await fetch("/save_chapter",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({filename:currentFile, chapter:ch.name||"", content:content})});
+    const d=await r.json();
+    if(d.ok){ ch.content=content; setStatus("analysisStatus",d.message,"ok"); }
+    else setStatus("analysisStatus",d.error||"저장 실패","err");
+  }catch(e){ setStatus("analysisStatus","저장 실패: "+e,"err"); }
+}
+async function saveReport(){
+  if(!currentFile){ alert("열린 파일이 없습니다."); return; }
+  try{
+    const r=await fetch("/save_report",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({filename:currentFile, report:$("an_result").value})});
+    const d=await r.json();
+    setStatus("reportStatus", d.ok?d.message:(d.error||"저장 실패"), d.ok?"ok":"err");
+  }catch(e){ setStatus("reportStatus","저장 실패: "+e,"err"); }
+}
+
+// ── 설정 탭 ──
+async function loadConfig(){
+  try{
+    const r=await fetch("/config"); config=await r.json();
+    $("cfg_backend").value=config.backend||"amperite";
+    $("cfg_amp_url").value=(config.amperite||{}).base_url||"";
+    $("cfg_amp_model").value=(config.amperite||{}).model||"";
+    $("cfg_amp_key").value=(config.amperite||{}).api_key||"";
+    $("cfg_oll_url").value=(config.ollama||{}).base_url||"";
+    $("cfg_oll_exe").value=(config.ollama||{}).engine_path||"";
+    $("cfg_oll_models").value=(config.ollama||{}).model_path||"";
+    updateBackendBadge();
+  }catch(e){ setStatus("cfgStatus","설정 로드 실패: "+e,"err"); }
+}
+async function saveConfig(){
+  const body={ backend:$("cfg_backend").value,
+    amperite:{ base_url:$("cfg_amp_url").value.trim(), model:$("cfg_amp_model").value.trim(), api_key:$("cfg_amp_key").value },
+    ollama:{ base_url:$("cfg_oll_url").value.trim(), default_model:$("cfg_oll_model").value || (config.ollama||{}).default_model || "",
+             engine_path:$("cfg_oll_exe").value.trim(), model_path:$("cfg_oll_models").value.trim() } };
+  try{
+    const r=await fetch("/config",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+    const d=await r.json();
+    setStatus("cfgStatus", d.ok?d.message:(d.error||"저장 실패"), d.ok?"ok":"err");
+    if(d.ok){ await refreshBackends(); }
+  }catch(e){ setStatus("cfgStatus","저장 실패: "+e,"err"); }
+}
+async function testConn(backend){
+  setStatus(backend==="amperite"?"connStatus":"engineStatus","테스트 중…");
+  try{
+    const r=await fetch("/test_connection?backend="+backend);
+    const d=await r.json();
+    setStatus(backend==="amperite"?"connStatus":"engineStatus", d.message, d.ok?"ok":"err");
+  }catch(e){ setStatus(backend==="amperite"?"connStatus":"engineStatus","테스트 실패: "+e,"err"); }
+}
+async function fetchOllamaModels(){
+  try{
+    const r=await fetch("/ollama_models"); const d=await r.json();
+    ollamaModels=d.models||[];
+    const sel=$("cfg_oll_model"); sel.innerHTML="";
+    if(!ollamaModels.length){ sel.innerHTML='<option value="">(연결 실패 또는 모델 없음)</option>'; return; }
+    ollamaModels.forEach(m=>{ const o=document.createElement("option"); o.value=m; o.textContent=m; sel.appendChild(o); });
+    const def=(config.ollama||{}).default_model;
+    if(def && ollamaModels.includes(def)) sel.value=def;
+  }catch(e){ /* noop */ }
+}
+async function engineStart(){
+  setStatus("engineStatus","엔진 시작 명령 중…");
+  try{
+    const r=await fetch("/engine_start"); const d=await r.json();
+    setStatus("engineStatus", d.message, d.ok?"ok":"err");
+    if(d.ok) setTimeout(fetchOllamaModels, 4000);
+  }catch(e){ setStatus("engineStatus","시작 실패: "+e,"err"); }
+}
+async function engineStop(){
+  try{
+    const r=await fetch("/engine_stop"); const d=await r.json();
+    setStatus("engineStatus", d.message, d.ok?"ok":"err");
+  }catch(e){ setStatus("engineStatus","종료 실패: "+e,"err"); }
+}
+
+// ── 백엔드 셀렉터 (스튜디오/분석 탭용) ──
+function fillBackendSelects(){
+  const opts=[["amperite","amperite (Qwen4)"],["ollama","Ollama"]];
+  ["studioBackend","analysisBackend"].forEach(id=>{
+    const sel=$(id); const keep=sel.value; sel.innerHTML="";
+    opts.forEach(([v,t])=>{ const o=document.createElement("option"); o.value=v; o.textContent=t; sel.appendChild(o); });
+    if(keep) sel.value=keep;
+  });
+  const def=(config&&config.backend)||"amperite";
+  $("studioBackend").value=def; $("analysisBackend").value=def;
+  fillModelSelects();
+}
+function fillModelSelects(){
+  const oll=$("cfg_oll_model");
+  if(ollamaModels.length){
+    ["studioModel","analysisModel"].forEach(id=>{
+      const sel=$(id); const keep=sel.value; sel.innerHTML='<option value="">기본 모델</option>';
+      ollamaModels.forEach(m=>{ const o=document.createElement("option"); o.value=m; o.textContent=m; sel.appendChild(o); });
+      if(keep) sel.value=keep;
+    });
+  }
+}
+function onBackendChange(){ /* 저장 버튼으로 적용 */ }
+function updateBackendBadge(){
+  const b=(config&&config.backend)||"?";
+  const m=b==="amperite" ? ((config.amperite||{}).model||"") : ((config.ollama||{}).default_model||"");
+  $("backendBadge").textContent="백엔드: "+b+(m?" / "+m:"");
+}
+async function refreshBackends(){
+  await loadConfig(); fillBackendSelects();
+}
+
+// ── 시작 ──
+(async function init(){
+  fillBackendSelects();
+  await refreshBackends();
+  await fetchOllamaModels();
+  fillModelSelects();
+  await loadFileList();
+})();
+</script>
+<!-- ══════════ 교정 제안 모달 ══════════ -->
+<div id="editModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.65);z-index:100">
+  <div class="panel" id="editModalPanel" style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:min(720px,92vw);max-height:86vh;display:flex;flex-direction:column;gap:8px;margin:0">
+    <h3 id="editModalHead" style="margin:0;cursor:move;user-select:none" title="드래그해서 이동"><span id="editModalTitle">🔧 AI 교정 제안</span> <span class="small" style="font-weight:normal">(타이틀 바를 드래그해 이동)</span></h3>
+    <div class="small" id="editModalInfo"></div>
+    <textarea id="editSuggest" rows="14" placeholder="AI 제안을 불러오는 중…" style="width:100%"></textarea>
+    <div class="status" id="editModalStatus"></div>
+    <div class="flexline" style="justify-content:flex-end">
+      <button onclick="closeEditModal()" class="sec">취소</button>
+      <button onclick="applyEditResult()" id="btnApplyEdit">반영</button>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+  const panel = document.getElementById('editModalPanel'), head = document.getElementById('editModalHead');
+  let drag = null;
+  head.addEventListener('mousedown', e => {
+    e.preventDefault();
+    const r = panel.getBoundingClientRect();
+    drag = {dx: e.clientX - r.left, dy: e.clientY - r.top};
+    panel.style.transform = 'none';
+    panel.style.left = r.left + 'px'; panel.style.top = r.top + 'px';
+  });
+  document.addEventListener('mousemove', e => {
+    if(!drag) return;
+    const w = panel.offsetWidth, h = panel.offsetHeight;
+    let x = e.clientX - drag.dx, y = e.clientY - drag.dy;
+    x = Math.max(0, Math.min(x, innerWidth - w)); y = Math.max(0, Math.min(y, innerHeight - 20));
+    panel.style.left = x + 'px'; panel.style.top = y + 'px';
+  });
+  document.addEventListener('mouseup', () => drag = null);
+})();
+</script>
+</body>
+</html>
