@@ -7,12 +7,14 @@ import sys
 def ensure_packages():
     required = {
         "flask": "flask",
-        "openai": "openai",
+        "google.genai": "google-genai",
+        "dotenv": "python-dotenv",
         "yt_dlp": "yt-dlp",
         "ddgs": "ddgs",
         "requests": "requests",
         "bs4": "beautifulsoup4",
     }
+
 
     missing = []
     for mod_name, pip_name in required.items():
@@ -34,28 +36,27 @@ def ensure_packages():
 
 ensure_packages()
 
+import os
 from bs4 import BeautifulSoup
 from ddgs import DDGS
+from dotenv import load_dotenv
 from flask import Flask, render_template_string, request
-from openai import OpenAI
+from google import genai
+from google.genai import types
 import requests
 import yt_dlp
 
+load_dotenv()  # .env 파일의 GEMINI_API_KEY 자동 로드
 app = Flask(__name__)
 
 # ==========================================================
-# [설정 영역] 집 PC의 Tailscale IP와 포트, 모델명
+# [설정 영역] Google Gemini 공식 API 설정
 # ==========================================================
-SERVER_IP = "100.125.142.108"
-SERVER_PORT = "8080"
-TAILSCALE_URL = "http://" + SERVER_IP + ":" + SERVER_PORT + "/v1"
-LOCAL_MODEL_NAME = "Qwen4-35B-A3B-FP8"
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
+LOCAL_MODEL_NAME = "gemini-4-hydrogen"  # 무료 티어 추천 최신 모델
 
-client = OpenAI(
-    base_url=TAILSCALE_URL,
-    api_key="not-needed",
-    timeout=180.0,
-)
+client = genai.Client(api_key=GEMINI_API_KEY)
+
 
 # 2. 네이버 증권 직접 조회 (정확한 한국 주식 코드, 시세, PER/PBR, 목표주가, 재무 요약)
 def get_stock_data(company_name: str) -> str:
@@ -206,25 +207,23 @@ def ai_stock_research(query: str) -> str:
 *(※ 마지막에 본 분석은 정보 제공 목적이며 투자 판단의 책임은 본인에게 있다는 점을 1줄로 명시)*
 """
     try:
-        response = client.chat.completions.create(
+        response = client.models.generate_content(
             model=LOCAL_MODEL_NAME,
-            messages=[
-                {
-                    "role": "system",
-                    "content": "당신은 데이터와 재무 수치에 기반해 깊이 있는 기업 분석 리포트를 작성하는 전문 애널리스트입니다. 한국어로 상세하고 논리적으로 답변하세요.",
-                },
-                {"role": "user", "content": prompt},
-            ],
-            temperature=0.2,
-            max_tokens=8192,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                system_instruction="당신은 데이터와 재무 수치에 기반해 깊이 있는 기업 분석 리포트를 작성하는 전문 애널리스트입니다. 한국어로 상세하고 논리적으로 답변하세요.",
+                temperature=0.2,
+                max_output_tokens=8192,
+            ),
         )
-        print("[4/4] Qwen4-35B 심층 리포트 생성 완료!", flush=True)
-        return response.choices[0].message.content or ""
+        print("[4/4] Gemini 심층 리포트 생성 완료!", flush=True)
+        return response.text or ""
     except Exception as e:
-        print(f"[!] 집 서버 오류: {e}", flush=True)
-        return f"⚠️ 집 서버({TAILSCALE_URL}) 연결 오류:\n{e}"
-        yf_search_host = "https://yahoo.com"
-        url = "https://" + yf_search_host + "/v1/finance/search?q=" + requests.utils.quote(company_name)
+        print(f"[!] Gemini API 오류: {e}", flush=True)
+        return f"⚠️ Gemini API 연결 오류:\n{e}"
+
+
+      
 # 5. 유튜브 동영상 검색 함수
 def get_youtube_videos(query: str, max_results: int = 4):
     ydl_opts = {
@@ -284,7 +283,7 @@ HTML_TEMPLATE = """
         <button type="submit">분석</button>
     </form>
 
-    <div id="loading">⏳ 실시간 주가·공시·리포트 수집 및 Qwen4-35B 심층 분석 중...<br><span style="font-size:13px; color:#666; font-weight:normal;">(약 20~40초 소요됩니다)</span></div>
+    <div id="loading">⏳ 실시간 주가·공시·리포트 수집 및 심층 분석 중...<br><span style="font-size:13px; color:#666; font-weight:normal;">(약 20~40초 소요됩니다)</span></div>
 
     {% if query %}
         <div class="card">
